@@ -1,0 +1,8 @@
+Warmup Failed: 'charmap' codec can't encode character '\u2705' in position 23: character maps to <undefined>
+User: Hello, Vishwas. Your Vox AI voice system is now working successfully.
+AI: That's wonderful to hear, thank.
+STT 2.10s
+LLM 2.16s
+TTS 1.31s
+TOTAL 5.57s
+INFO:     127.0.0.1:58333 - "POST /voice HTTP/1.1" 200 OK

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>VOX AI Voice Assistant</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<style>
+
+body{
+background:#020617;
+color:white;
+font-family:Arial;
+display:flex;
+flex-direction:column;
+align-items:center;
+padding-top:80px;
+}
+
+.gradient{
+background:linear-gradient(90deg,#6366f1,#9333ea);
+}
+
+.chat-user{
+background:#2563eb;
+padding:12px 16px;
+border-radius:12px;
+margin-left:auto;
+max-width:60%;
+}
+
+.chat-ai{
+background:#334155;
+padding:12px 16px;
+border-radius:12px;
+max-width:60%;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1 class="text-4xl font-semibold mb-10">
+VOX AI Voice Assistant
+</h1>
+
+<div class="flex gap-6 mb-6">
+
+<button id="startBtn"
+class="gradient px-8 py-4 rounded-xl text-lg">
+🎤 Start Talking
+</button>
+
+<button id="stopBtn"
+class="bg-red-600 px-8 py-4 rounded-xl text-lg">
+■ Stop
+</button>
+
+</div>
+
+<div id="status" class="opacity-70 mb-2">Idle</div>
+<div id="latency" class="opacity-60 mb-10">Latency: 0 sec</div>
+
+<div id="chat" class="w-[700px] bg-slate-900 rounded-2xl p-8 space-y-4 overflow-y-auto max-h-[400px]"></div>
+
+<script>
+
+let recorder
+let stream
+let audioChunks = []
+let isRecording = false
+
+const API_BASE = "http://127.0.0.1:8000"
+
+const startBtn=document.getElementById("startBtn")
+const stopBtn=document.getElementById("stopBtn")
+const statusEl = document.getElementById("status")
+const latencyEl = document.getElementById("latency")
+const chat = document.getElementById("chat")
+
+startBtn.onclick=startRecording
+stopBtn.onclick=stopRecording
+
+async function startRecording(){
+if (isRecording) return
+
+audioChunks = []
+
+try{
+stream = await navigator.mediaDevices.getUserMedia({
+audio: {
+echoCancellation: true,
+noiseSuppression: true,
+autoGainControl: true
+}
+})
+
+const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+? "audio/webm;codecs=opus"
+: "audio/webm"
+
+recorder = new MediaRecorder(stream, { mimeType })
+
+recorder.ondataavailable = e=>{
+if(e.data.size>0){
+audioChunks.push(e.data)
+}
+}
+
+recorder.start(250)
+isRecording = true
+
+statusEl.textContent="Listening..."
+} catch (err) {
+console.error("Microphone access failed:", err)
+statusEl.textContent = "Microphone permission denied"
+}
+
+}
+
+function stopRecording(){
+
+if(!recorder || !isRecording) return
+
+statusEl.textContent="Processing..."
+
+recorder.onstop = async ()=>{
+isRecording = false
+
+const mime = recorder.mimeType || "audio/webm"
+const blob = new Blob(audioChunks,{type:mime})
+
+if(blob.size < 1024){
+
+statusEl.textContent="Speech too short. Try again."
+cleanupStream()
+return
+
+}
+
+await sendAudio(blob)
+cleanupStream()
+
+}
+
+recorder.requestData()
+recorder.stop()
+}
+
+async function sendAudio(blob){
+
+const formData = new FormData()
+
+const ext = blob.type.includes("wav") ? "wav" : "webm"
+formData.append("file", blob, `voice.${ext}`)
+
+const start = Date.now()
+
+try{
+const response = await fetch(`${API_BASE}/voice`,{
+method:"POST",
+body:formData
+})
+
+const data = await response.json()
+
+const latency=((Date.now()-start)/1000).toFixed(2)
+
+latencyEl.textContent="Latency: "+latency+" sec"
+
+if(data.ok && data.transcript && data.transcript.toLowerCase() !== "speech not detected"){
+appendMessage("chat-user", data.transcript)
+}
+
+if(data.response){
+appendMessage("chat-ai", data.response)
+}
+
+if(data.audio){
+await playAudio(data.audio)
+}
+
+if (!data.ok) {
+statusEl.textContent = data.response || "Speech not detected"
+} else {
+statusEl.textContent = "Idle"
+}
+
+chat.scrollTop=chat.scrollHeight
+
+} catch (err) {
+console.error("Voice request failed:", err)
+statusEl.textContent = "Server not reachable"
+}
+
+}
+
+function appendMessage(className, text) {
+const item = document.createElement("div")
+item.className = className
+item.textContent = text
+chat.appendChild(item)
+}
+
+async function playAudio(base64Audio) {
+const audio = new Audio(`data:audio/mpeg;base64,${base64Audio}`)
+audio.preload = "auto"
+try {
+await audio.play()
+} catch (err) {
+console.warn("Autoplay blocked:", err)
+statusEl.textContent = "Tap Start/Stop again to enable audio"
+}
+}
+
+function cleanupStream() {
+if (stream) {
+stream.getTracks().forEach(track=>track.stop())
+stream = null
+}
+recorder = null
+}
+
+</script>

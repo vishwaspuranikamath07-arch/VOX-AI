@@ -1,0 +1,52 @@
+body{
+font-family:Inter;
+}
+
+.sidebar{
+background:#020617;
+border-right:1px solid rgba(255,255,255,0.08);
+}
+
+.sidebar a{
+display:block;
+padding:10px;
+border-radius:6px;
+opacity:.8;
+}
+
+.sidebar a:hover{
+background:#1e293b;
+opacity:1;
+}
+
+.card{
+background:rgba(255,255,255,0.04);
+padding:20px;
+border-radius:10px;
+border:1px solid rgba(255,255,255,0.08);
+}
+
+.btn{
+background:linear-gradient(135deg,#7c3aed,#3b82f6);
+padding:10px 20px;
+border-radius:8px;
+}
+
+.mic{
+font-size:40px;
+}
+
+.wave span{
+display:inline-block;
+width:4px;
+height:20px;
+background:#60a5fa;
+margin:2px;
+animation:wave 1s infinite;
+}
+
+@keyframes wave{
+0%{height:10px}
+50%{height:30px}
+100%{height:10px}
+}

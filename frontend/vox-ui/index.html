@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<title>VOX AI</title>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<script src="https://cdn.tailwindcss.com"></script>
+
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap" rel="stylesheet">
+
+<link rel="stylesheet" href="css/style.css">
+
+<style>
+
+body{
+font-family: Inter, sans-serif;
+}
+
+.card{
+transition: all 0.3s ease;
+}
+
+.card:hover{
+transform: translateY(-6px) scale(1.02);
+box-shadow: 0 20px 40px rgba(0,0,0,0.4);
+}
+
+/* Professional Gradient Button */
+
+.gradient-btn{
+display:inline-flex;
+align-items:center;
+gap:8px;
+background: linear-gradient(90deg,#6366f1,#9333ea);
+padding:12px 20px;
+border-radius:10px;
+font-weight:600;
+transition:all 0.25s ease;
+}
+
+.gradient-btn:hover{
+transform:scale(1.05);
+box-shadow:0 0 18px rgba(139,92,246,0.6);
+}
+
+/* Secondary Button */
+
+.secondary-btn{
+display:inline-flex;
+align-items:center;
+gap:8px;
+background:#334155;
+padding:12px 20px;
+border-radius:10px;
+transition:all 0.25s ease;
+}
+
+.secondary-btn:hover{
+background:#475569;
+transform:scale(1.05);
+}
+
+</style>
+
+</head>
+
+<body class="bg-slate-950 text-white flex">
+
+<!-- SIDEBAR -->
+
+<div class="w-64 sidebar p-6 flex flex-col bg-slate-900 border-r border-slate-800">
+
+<div class="text-xl font-semibold mb-10">
+⚡ VOX AI
+</div>
+
+<nav class="space-y-3 text-sm">
+
+<a href="index.html" class="block hover:text-indigo-400">Home</a>
+
+<a href="pages/dashboard.html" class="block hover:text-indigo-400">Dashboard</a>
+
+<a href="pages/chat.html" class="block hover:text-indigo-400">Chat</a>
+
+<a href="pages/voice.html" class="block hover:text-indigo-400">Voice Assistant</a>
+
+<a href="pages/projects.html" class="block hover:text-indigo-400">Projects</a>
+
+<a href="pages/integrations.html" class="block hover:text-indigo-400">Integrations</a>
+
+<a href="pages/analytics.html" class="block hover:text-indigo-400">Analytics</a>
+
+<a href="pages/settings.html" class="block hover:text-indigo-400">Settings</a>
+
+</nav>
+
+<div class="mt-auto pt-10 text-xs opacity-60">
+VOX AI v1.0  
+AI Voice Assistant Platform
+</div>
+
+</div>
+
+<!-- MAIN CONTENT -->
+
+<div class="flex-1 p-12">
+
+<h1 class="text-4xl font-semibold mb-4">
+Welcome to VOX AI
+</h1>
+
+<p class="opacity-70 mb-12 text-lg">
+Your intelligent voice and chat AI assistant platform.
+</p>
+
+<!-- FEATURE CARDS -->
+
+<div class="grid grid-cols-3 gap-8">
+
+<!-- VOICE ASSISTANT -->
+
+<div class="card bg-slate-900 p-8 rounded-2xl border border-indigo-500">
+
+<div class="text-4xl mb-4">
+🎤
+</div>
+
+<h2 class="text-xl font-semibold mb-3">
+Voice Assistant
+</h2>
+
+<p class="text-sm opacity-70 mb-6">
+Talk with VOX AI using real-time speech recognition and emotional AI interaction.
+</p>
+
+<a href="pages/voice.html" class="gradient-btn">
+🎤 Start Voice Assistant
+</a>
+
+</div>
+
+<!-- AI CHAT -->
+
+<div class="card bg-slate-900 p-8 rounded-2xl border border-purple-500">
+
+<div class="text-4xl mb-4">
+💬
+</div>
+
+<h2 class="text-xl font-semibold mb-3">
+AI Chat
+</h2>
+
+<p class="text-sm opacity-70 mb-6">
+Chat with VOX AI using text input powered by Gemini AI.
+</p>
+
+<a href="pages/chat.html" class="gradient-btn">
+💬 Open AI Chat
+</a>
+
+</div>
+
+<!-- ANALYTICS -->
+
+<div class="card bg-slate-900 p-8 rounded-2xl border border-slate-800">
+
+<div class="text-4xl mb-4">
+📊
+</div>
+
+<h2 class="text-xl font-semibold mb-3">
+Analytics
+</h2>
+
+<p class="text-sm opacity-70 mb-6">
+Monitor AI latency, requests, and usage statistics.
+</p>
+
+<a href="pages/analytics.html" class="secondary-btn">
+📊 View Analytics
+</a>
+
+</div>
+
+</div>
+
+</div>
+
+</body>
+</html>
