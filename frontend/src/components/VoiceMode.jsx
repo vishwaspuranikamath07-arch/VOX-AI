@@ -1,13 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL ? `${import.meta.env.VITE_BACKEND_URL}/voice` : "http://127.0.0.1:8000/voice";
-const MAX_RECORDING_MS = 12000;
-const SILENCE_STOP_MS = 2000;
-const MIN_RECORDING_MS = 900;
-const VAD_INTERVAL_MS = 120;
-const CHUNK_MS = 250;
+// ─── Constants ─────────────────────────────────────────────────────────────
+const BASE_URL = import.meta.env.VITE_BACKEND_URL || "http://127.0.0.1:8000";
+const STREAM_URL = `${BASE_URL}/voice/stream`;
+
+const MAX_RECORDING_MS   = 12000;
+const SILENCE_STOP_MS    = 2000;
+const MIN_RECORDING_MS   = 900;
+const VAD_INTERVAL_MS    = 120;
+const CHUNK_MS           = 250;
 const SPEECH_RMS_THRESHOLD = 0.015;
 
+let _msgIdCounter = 0;
+const nextId = () => ++_msgIdCounter;
+
+// ─── Component ─────────────────────────────────────────────────────────────
 function VoiceMode({
   session_id,
   setLatency,
@@ -15,49 +22,59 @@ function VoiceMode({
   onCrisisDetected,
   onTriggerTool,
   setMode,
-  setAssistantState
+  setAssistantState,
 }) {
-  const [recording, setRecording] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const [messages, setMessages] = useState([]);
-  const [status, setStatus] = useState("Click the orb to start talking.");
-  const [autoListen, setAutoListen] = useState(true);
+  const [recording,   setRecording]   = useState(false);
+  const [processing,  setProcessing]  = useState(false);
+  const [messages,    setMessages]    = useState([]);
+  const [status,      setStatus]      = useState("Click the orb to start talking.");
+  const [autoListen,  setAutoListen]  = useState(true);
 
-  const mediaRecorder = useRef(null);
-  const audioChunks = useRef([]);
-  const streamRef = useRef(null);
-  const maxDurationTimerRef = useRef(null);
-  const currentAudioRef = useRef(null);
-  const currentAudioUrlRef = useRef(null);
-  const recordingStartedAtRef = useRef(0);
-  const lastSpeechAtRef = useRef(0);
+  // ── MediaRecorder / VAD refs ──────────────────────────────────────────
+  const mediaRecorder        = useRef(null);
+  const audioChunks          = useRef([]);
+  const streamRef            = useRef(null);
+  const maxDurationTimerRef  = useRef(null);
+  const recordingStartedAtRef= useRef(0);
+  const lastSpeechAtRef      = useRef(0);
 
-  const audioContextRef = useRef(null);
-  const analyserRef = useRef(null);
-  const sourceNodeRef = useRef(null);
-  const vadIntervalRef = useRef(null);
-  const autoListenTimerRef = useRef(null);
+  const audioContextRef      = useRef(null);
+  const analyserRef          = useRef(null);
+  const sourceNodeRef        = useRef(null);
+  const vadIntervalRef       = useRef(null);
+  const autoListenTimerRef   = useRef(null);
 
-  // Clean up all resources on unmount
+  // ── Playback refs ─────────────────────────────────────────────────────
+  const currentAudioRef      = useRef(null);
+  const currentAudioUrlRef   = useRef(null);
+
+  // ── Web Speech API refs (live transcript) ─────────────────────────────
+  const recognitionRef       = useRef(null);
+  const liveMessageIdRef     = useRef(null);  // id of the "live" message bubble
+
+  // ─── Cleanup on unmount ──────────────────────────────────────────────
   useEffect(() => {
     return () => {
       clearAllTimers();
       stopAllAudio();
+      stopSpeechRecognition();
     };
   }, []);
 
+  // ─── Utility: clear timers ───────────────────────────────────────────
   const clearAllTimers = () => {
-    if (maxDurationTimerRef.current) clearTimeout(maxDurationTimerRef.current);
-    if (vadIntervalRef.current) clearInterval(vadIntervalRef.current);
-    if (autoListenTimerRef.current) clearTimeout(autoListenTimerRef.current);
+    if (maxDurationTimerRef.current)  clearTimeout(maxDurationTimerRef.current);
+    if (vadIntervalRef.current)       clearInterval(vadIntervalRef.current);
+    if (autoListenTimerRef.current)   clearTimeout(autoListenTimerRef.current);
   };
 
+  // ─── Utility: stop playback ──────────────────────────────────────────
   const stopAllAudio = () => {
     if (sourceNodeRef.current) {
-      try { sourceNodeRef.current.disconnect(); } catch (e) { console.warn(e); }
+      try { sourceNodeRef.current.disconnect(); } catch (_) {}
     }
     if (audioContextRef.current) {
-      try { audioContextRef.current.close(); } catch (e) { console.warn(e); }
+      try { audioContextRef.current.close(); } catch (_) {}
     }
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
@@ -66,21 +83,22 @@ function VoiceMode({
       URL.revokeObjectURL(currentAudioUrlRef.current);
     }
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current.getTracks().forEach((t) => t.stop());
     }
   };
 
+  // ─── VAD ────────────────────────────────────────────────────────────
   const stopVoiceActivityDetection = () => {
     if (vadIntervalRef.current) {
       clearInterval(vadIntervalRef.current);
       vadIntervalRef.current = null;
     }
     if (sourceNodeRef.current) {
-      try { sourceNodeRef.current.disconnect(); } catch (e) { console.warn(e); }
+      try { sourceNodeRef.current.disconnect(); } catch (_) {}
       sourceNodeRef.current = null;
     }
     if (audioContextRef.current) {
-      try { audioContextRef.current.close(); } catch (e) { console.warn(e); }
+      try { audioContextRef.current.close(); } catch (_) {}
       audioContextRef.current = null;
     }
     analyserRef.current = null;
@@ -89,9 +107,8 @@ function VoiceMode({
   const startVoiceActivityDetection = async (stream) => {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
-
     try {
-      const context = new AudioCtx();
+      const context  = new AudioCtx();
       const analyser = context.createAnalyser();
       analyser.fftSize = 1024;
       analyser.smoothingTimeConstant = 0.8;
@@ -100,88 +117,150 @@ function VoiceMode({
       source.connect(analyser);
 
       audioContextRef.current = context;
-      analyserRef.current = analyser;
-      sourceNodeRef.current = source;
+      analyserRef.current     = analyser;
+      sourceNodeRef.current   = source;
 
-      lastSpeechAtRef.current = Date.now();
+      lastSpeechAtRef.current  = Date.now();
       const timeDomain = new Uint8Array(analyser.fftSize);
 
       vadIntervalRef.current = setInterval(() => {
         if (!analyserRef.current) return;
-
         analyserRef.current.getByteTimeDomainData(timeDomain);
 
         let sumSquares = 0;
-        for (let i = 0; i < timeDomain.length; i += 1) {
-          const normalized = (timeDomain[i] - 128) / 128;
-          sumSquares += normalized * normalized;
+        for (let i = 0; i < timeDomain.length; i++) {
+          const n = (timeDomain[i] - 128) / 128;
+          sumSquares += n * n;
         }
-
         const rms = Math.sqrt(sumSquares / timeDomain.length);
         const now = Date.now();
 
-        // Update last speech timestamp if above threshold
-        if (rms > SPEECH_RMS_THRESHOLD) {
-          lastSpeechAtRef.current = now;
-        }
+        if (rms > SPEECH_RMS_THRESHOLD) lastSpeechAtRef.current = now;
 
-        const recordingDuration = now - recordingStartedAtRef.current;
-        const silenceDuration = now - lastSpeechAtRef.current;
-
-        // Auto-stop if user is silent for more than 2 seconds
-        if (recordingDuration > MIN_RECORDING_MS && silenceDuration >= SILENCE_STOP_MS) {
+        const elapsed  = now - recordingStartedAtRef.current;
+        const silence  = now - lastSpeechAtRef.current;
+        if (elapsed > MIN_RECORDING_MS && silence >= SILENCE_STOP_MS) {
           stopRecording();
         }
       }, VAD_INTERVAL_MS);
-    } catch (error) {
-      console.warn("VAD init failed, fallback to max-duration stop:", error);
+    } catch (err) {
+      console.warn("VAD init failed:", err);
     }
   };
 
+  // ─── Web Speech API — live transcript ───────────────────────────────
+  const startSpeechRecognition = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return; // not supported — graceful degradation
+
+    try {
+      const rec = new SR();
+      rec.continuous      = true;
+      rec.interimResults  = true;
+      rec.lang            = "en-IN";  // Indian-English default; adjust as needed
+      rec.maxAlternatives = 1;
+
+      liveMessageIdRef.current = null; // reset
+
+      rec.onresult = (event) => {
+        let finalPart   = "";
+        let interimPart = "";
+
+        for (let i = 0; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            finalPart += event.results[i][0].transcript;
+          } else {
+            interimPart += event.results[i][0].transcript;
+          }
+        }
+
+        const displayText = (finalPart + interimPart).trim();
+        if (!displayText) return;
+
+        const existingId = liveMessageIdRef.current;
+        if (existingId !== null) {
+          // Update the existing live bubble in place
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === existingId ? { ...m, text: displayText } : m
+            )
+          );
+        } else {
+          // Create a new live bubble and record its id
+          const id = nextId();
+          liveMessageIdRef.current = id;
+          setMessages((prev) => [
+            ...prev,
+            { id, sender: "user", text: displayText, live: true },
+          ]);
+        }
+      };
+
+      rec.onerror = (e) => {
+        // "no-speech" and "aborted" are expected; others worth logging
+        if (!["no-speech", "aborted"].includes(e.error)) {
+          console.warn("SpeechRecognition error:", e.error);
+        }
+      };
+
+      rec.start();
+      recognitionRef.current = rec;
+    } catch (err) {
+      console.warn("SpeechRecognition could not start:", err);
+    }
+  };
+
+  const stopSpeechRecognition = () => {
+    if (recognitionRef.current) {
+      try { recognitionRef.current.stop(); } catch (_) {}
+      recognitionRef.current = null;
+    }
+  };
+
+  // ─── Recording lifecycle ─────────────────────────────────────────────
   const startRecording = async () => {
-    // Prevent starting if already active or playing audio
     if (recording || processing) return;
 
+    // Stop any playing audio
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
       currentAudioRef.current = null;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream   = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : "audio/webm";
 
-      streamRef.current = stream;
-      mediaRecorder.current = new MediaRecorder(stream, { mimeType });
-      audioChunks.current = [];
+      streamRef.current          = stream;
+      mediaRecorder.current      = new MediaRecorder(stream, { mimeType });
+      audioChunks.current        = [];
+      liveMessageIdRef.current   = null; // reset live bubble id
 
-      mediaRecorder.current.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          audioChunks.current.push(event.data);
-        }
+      mediaRecorder.current.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) audioChunks.current.push(e.data);
       };
 
       mediaRecorder.current.onstop = () => {
-        sendAudio(mimeType);
+        sendAudioStream(mimeType);
       };
 
       mediaRecorder.current.start(CHUNK_MS);
       recordingStartedAtRef.current = Date.now();
-      lastSpeechAtRef.current = recordingStartedAtRef.current;
+      lastSpeechAtRef.current       = recordingStartedAtRef.current;
+
       setRecording(true);
-      setStatus("Listening... (Speak naturally)");
+      setStatus("Listening… (Speak naturally)");
       setAssistantState("listening");
 
+      // Start live transcript display in parallel with recording
+      startSpeechRecognition();
       await startVoiceActivityDetection(stream);
 
-      // Max recording duration limit (12s)
-      maxDurationTimerRef.current = setTimeout(() => {
-        stopRecording();
-      }, MAX_RECORDING_MS);
-    } catch (error) {
-      console.error("Microphone access failed:", error);
+      maxDurationTimerRef.current = setTimeout(stopRecording, MAX_RECORDING_MS);
+    } catch (err) {
+      console.error("Microphone access failed:", err);
       setStatus("Microphone permission denied.");
     }
   };
@@ -191,46 +270,41 @@ function VoiceMode({
 
     clearAllTimers();
     stopVoiceActivityDetection();
+    stopSpeechRecognition();
 
     mediaRecorder.current.stop();
     setRecording(false);
     setProcessing(true);
-    setStatus("VOX is listening and reflecting...");
+    setStatus("VOX is listening and reflecting…");
     setAssistantState("thinking");
 
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
   };
 
-  const playAudio = async (audioBase64) => {
-    if (!audioBase64) {
+  // ─── Audio playback helper ───────────────────────────────────────────
+  const playAudioFromChunks = async (binaryChunks) => {
+    if (!binaryChunks.length) {
       setStatus("VOX completed talking.");
       setAssistantState("idle");
-      // Auto-listen loop triggers here even if there's no audio
-      if (autoListen) {
-        autoListenTimerRef.current = setTimeout(startRecording, 450);
-      }
+      if (autoListen) autoListenTimerRef.current = setTimeout(startRecording, 450);
       return;
     }
 
-    if (currentAudioRef.current) {
-      currentAudioRef.current.pause();
-    }
+    // Stop any existing playback
+    if (currentAudioRef.current) currentAudioRef.current.pause();
+    if (currentAudioUrlRef.current) URL.revokeObjectURL(currentAudioUrlRef.current);
 
-    if (currentAudioUrlRef.current) {
-      URL.revokeObjectURL(currentAudioUrlRef.current);
-    }
+    // Combine all Uint8Array chunks → single Blob
+    const totalLen = binaryChunks.reduce((s, c) => s + c.length, 0);
+    const combined = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const c of binaryChunks) { combined.set(c, offset); offset += c.length; }
 
-    const binary = atob(audioBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-
-    const audioBlob = new Blob([bytes], { type: "audio/mpeg" });
-    const url = URL.createObjectURL(audioBlob);
+    const blob = new Blob([combined], { type: "audio/mpeg" });
+    const url  = URL.createObjectURL(blob);
     currentAudioUrlRef.current = url;
 
     const audio = new Audio(url);
@@ -239,24 +313,22 @@ function VoiceMode({
     audio.onended = () => {
       setStatus("VOX is waiting for you.");
       setAssistantState("idle");
-      // Trigger continuous listening after response finishes playing
-      if (autoListen) {
-        autoListenTimerRef.current = setTimeout(startRecording, 450);
-      }
+      if (autoListen) autoListenTimerRef.current = setTimeout(startRecording, 450);
     };
 
     try {
-      setStatus("VOX speaking...");
+      setStatus("VOX speaking…");
       setAssistantState("speaking");
       await audio.play();
-    } catch (error) {
-      console.error("Audio playback failed:", error);
+    } catch (err) {
+      console.error("Audio playback failed:", err);
       setStatus("Playback blocked. Tap the orb to talk.");
       setAssistantState("idle");
     }
   };
 
-  const sendAudio = async (mimeType) => {
+  // ─── Core: streaming fetch → NDJSON reader ───────────────────────────
+  const sendAudioStream = async (mimeType) => {
     if (!audioChunks.current.length) {
       setStatus("No audio captured. Try again.");
       setProcessing(false);
@@ -271,63 +343,149 @@ function VoiceMode({
       return;
     }
 
-    const startCall = performance.now();
+    const liveId = liveMessageIdRef.current; // may be null if SpeechRecognition unsupported
+    const callStart = performance.now();
 
     try {
-      const blob = new Blob(audioChunks.current, { type: mimeType });
+      const blob     = new Blob(audioChunks.current, { type: mimeType });
       const formData = new FormData();
-      formData.append("file", blob, "voice.webm");
+      formData.append("file",       blob, "voice.webm");
       formData.append("session_id", session_id);
 
-      const response = await fetch(BACKEND_URL, {
-        method: "POST",
-        body: formData,
-      });
+      const response = await fetch(STREAM_URL, { method: "POST", body: formData });
+      if (!response.ok) throw new Error(`Server error ${response.status}`);
 
-      if (!response.ok) {
-        throw new Error(`Server returned error status (${response.status})`);
+      const reader  = response.body.getReader();
+      const decoder = new TextDecoder();
+      let   lineBuf = "";
+      const audioChunksBin = []; // collected Uint8Array chunks for playback
+
+      // Helpers to update chat feed
+      const commitUserMessage = (text) => {
+        if (liveId !== null) {
+          // Replace the live (SpeechRecognition) bubble with the accurate Deepgram transcript
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === liveId
+                ? { ...m, text, live: false }  // finalize the bubble
+                : m
+            )
+          );
+        } else {
+          // SpeechRecognition wasn't available — add user message now
+          setMessages((prev) => [
+            ...prev,
+            { id: nextId(), sender: "user", text, live: false },
+          ]);
+        }
+      };
+
+      const addAiMessage = (text) => {
+        setMessages((prev) => [
+          ...prev,
+          { id: nextId(), sender: "ai", text, live: false },
+        ]);
+      };
+
+      // NDJSON stream reader loop
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        lineBuf += decoder.decode(value, { stream: true });
+        const lines = lineBuf.split("\n");
+        lineBuf = lines.pop(); // keep incomplete last segment
+
+        for (const raw of lines) {
+          const line = raw.trim();
+          if (!line) continue;
+
+          let event;
+          try { event = JSON.parse(line); } catch (_) { continue; }
+
+          switch (event.type) {
+            case "transcript": {
+              // ✅ Accurate Deepgram transcript — update/create user bubble immediately
+              const txt = (event.text || "").trim();
+              if (txt && txt.toLowerCase() !== "speech not detected") {
+                commitUserMessage(txt);
+              }
+              break;
+            }
+
+            case "response": {
+              // ✅ AI text — add AI bubble before audio is ready
+              const txt = (event.text || "").trim();
+              if (txt) addAiMessage(txt);
+
+              setDetectedEmotion(event.emotion || "neutral");
+
+              if (event.crisis) {
+                onCrisisDetected();
+                setStatus("Safety resources triggered.");
+              }
+              if (event.tool) {
+                setTimeout(() => onTriggerTool(event.tool), 1200);
+              }
+              break;
+            }
+
+            case "audio_chunk": {
+              // Decode base64 → Uint8Array and queue for playback
+              if (event.data) {
+                const bin = Uint8Array.from(
+                  atob(event.data),
+                  (c) => c.charCodeAt(0)
+                );
+                audioChunksBin.push(bin);
+              }
+              break;
+            }
+
+            case "done": {
+              const latency = event.latency ?? Math.round(performance.now() - callStart);
+              setLatency(latency);
+              break;
+            }
+
+            case "error": {
+              console.warn("Stream error event:", event.message);
+              if (event.message?.toLowerCase().includes("speech not detected")) {
+                setStatus("I didn't catch that. Please try again.");
+              }
+              break;
+            }
+
+            default:
+              break;
+          }
+        }
       }
 
-      const data = await response.json();
-      const elapsedMs = performance.now() - startCall;
-      setLatency(Math.round(data?.latency ?? elapsedMs));
-
-      const transcript = (data?.transcript || "").trim();
-      const aiResponse = (data?.response || "").trim();
-
-      // Trigger safety layer modal on crisis detection
-      if (data?.crisis) {
-        onCrisisDetected();
-        setStatus("Safety resources triggered.");
-        setProcessing(false);
-        // Display local text and speak crisis response
-        setMessages((prev) => [...prev, { sender: "ai", text: aiResponse }]);
-        await playAudio(data.audio);
-        return;
+      // Process any remaining buffer fragment
+      if (lineBuf.trim()) {
+        try {
+          const event = JSON.parse(lineBuf);
+          if (event.type === "audio_chunk" && event.data) {
+            const bin = Uint8Array.from(atob(event.data), (c) => c.charCodeAt(0));
+            audioChunksBin.push(bin);
+          }
+        } catch (_) {}
       }
 
-      if (data?.ok && transcript && transcript.toLowerCase() !== "speech not detected") {
-        setMessages((prev) => [...prev, { sender: "user", text: transcript }]);
-        setDetectedEmotion(data?.emotion || "neutral");
-      }
+      // ✅ Play audio — all chunks collected, combine and play
+      await playAudioFromChunks(audioChunksBin);
 
-      if (aiResponse) {
-        setMessages((prev) => [...prev, { sender: "ai", text: aiResponse }]);
-      }
-
-      // If a wellness tool was triggered by voice intent, launch overlay
-      if (data?.tool) {
-        setTimeout(() => {
-          onTriggerTool(data.tool);
-        }, 1200);
-      }
-
-      await playAudio(data?.audio);
-    } catch (error) {
-      console.error("Voice pipeline failed:", error);
+    } catch (err) {
+      console.error("Voice pipeline failed:", err);
       setMessages((prev) => [
         ...prev,
-        { sender: "ai", text: "I hit a connection snag. Please tap the orb and try speaking again." },
+        {
+          id: nextId(),
+          sender: "ai",
+          text: "I hit a connection snag. Please tap the orb and try speaking again.",
+          live: false,
+        },
       ]);
       setStatus("Snag occurred. Click orb to retry.");
       setAssistantState("idle");
@@ -337,24 +495,25 @@ function VoiceMode({
     }
   };
 
+  // ─── Orb click handler ───────────────────────────────────────────────
   const handleOrbClick = () => {
-    if (recording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
+    if (recording) stopRecording();
+    else startRecording();
   };
 
+  // ─── Render ──────────────────────────────────────────────────────────
   return (
     <div className="voice-interface">
-      {/* Central Visualizer Orb & Rings */}
+      {/* Central Orb */}
       <div className="orb-system">
-        <div className="orb-ring-outer"></div>
-        <div className="orb-ring-inner"></div>
+        <div className="orb-ring-outer" />
+        <div className="orb-ring-inner" />
         <div
           id="voice-trigger-orb"
           className={`voice-orb ${recording ? "recording" : ""} ${processing ? "processing" : ""}`}
           onClick={handleOrbClick}
+          role="button"
+          aria-label={recording ? "Stop recording" : "Start recording"}
         >
           <span className="voice-orb-icon">
             {recording ? "⏹️" : processing ? "✨" : "🎤"}
@@ -362,33 +521,34 @@ function VoiceMode({
         </div>
       </div>
 
-      {/* 32-bar Waveform Visualizer */}
+      {/* 32-bar Waveform */}
       <div className={`waveform-container ${recording ? "active" : ""}`}>
-        {Array.from({ length: 32 }).map((_, index) => (
-          <div key={index} className="waveform-bar" />
+        {Array.from({ length: 32 }).map((_, i) => (
+          <div key={i} className="waveform-bar" />
         ))}
       </div>
 
-      {/* Voice Status Text */}
+      {/* Status */}
       <div className="voice-status-text">{status}</div>
 
-      {/* Auto-listening Continuous Conversation Toggle */}
+      {/* Controls */}
       <div className="voice-options">
         <div
           id="hands-free-toggle-container"
           className={`toggle-control ${autoListen ? "active" : ""}`}
-          onClick={() => setAutoListen(!autoListen)}
+          onClick={() => setAutoListen((v) => !v)}
         >
-          <div className="toggle-switch"></div>
+          <div className="toggle-switch" />
           <span>Hands-Free Auto-Listening</span>
         </div>
 
-        <button 
+        <button
           id="switch-to-chat-btn"
-          className="voice-text-switch-btn" 
+          className="voice-text-switch-btn"
           onClick={() => {
             stopAllAudio();
             clearAllTimers();
+            stopSpeechRecognition();
             setMode("text");
           }}
           title="Switch to Chat Space"
@@ -397,13 +557,21 @@ function VoiceMode({
         </button>
       </div>
 
-      {/* Conversation transcription history */}
+      {/* ✅ Conversation transcript — shows live interim + final messages */}
       {messages.length > 0 && (
         <div className="voice-chat-feed">
-          {messages.map((msg, index) => (
-            <div key={index} className={msg.sender === "user" ? "user-msg" : "ai-msg"}>
-              {msg.sender === "user" ? "You: " : "VOX: "}
-              {msg.text}
+          {messages.map((msg) => (
+            <div
+              key={msg.id}
+              className={msg.sender === "user" ? "user-msg" : "ai-msg"}
+            >
+              <span className="msg-label">
+                {msg.sender === "user" ? "You: " : "VOX: "}
+              </span>
+              <span className={`msg-text ${msg.live ? "live-transcript" : ""}`}>
+                {msg.text}
+                {msg.live && <span className="live-cursor" aria-hidden="true">|</span>}
+              </span>
             </div>
           ))}
         </div>

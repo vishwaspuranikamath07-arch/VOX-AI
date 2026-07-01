@@ -93,17 +93,16 @@ function App() {
   const currentLatency = mode === "text" ? textLatency : voiceLatency;
 
   return (
-    <div className={`app ${mode === 'text' ? 'chatgpt-theme' : ''}`}>
+    <div className="app">
       {/* Immersive 3D Particle Universe & AI Orb Core - Only show in Voice Mode */}
       <ThreeCanvas mode={mode} state={assistantState} emotion={detectedEmotion} />
-      {mode === 'text' && <div className="chatgpt-bg-override"></div>}
 
       {/* Left Sidebar (ChatGPT Style) */}
-      <aside className={`sidebar ${mode === 'text' ? 'chatgpt-sidebar' : ''}`}>
+      <aside className="sidebar">
         <div className="sidebar-header">
           <div className="header-logo">
             <span style={{ fontSize: 20 }}>✨</span>
-            <h1 className="header-logo-text" style={mode === 'text' ? { background: 'none', color: '#ececec', textShadow: 'none', fontSize: '18px' } : {}}>VOX-AI</h1>
+            <h1 className="header-logo-text">VOX-AI</h1>
           </div>
         </div>
 
@@ -124,9 +123,9 @@ function App() {
 
         <div className="sidebar-section mt-4">
           <h3 className="sidebar-title">Emotion Monitor</h3>
-          <div className={`emotion-card ${mode === 'text' ? 'chatgpt-card' : ''}`}>
+          <div className="emotion-card">
             <div className="emotion-status">
-              <span style={{ color: mode === 'text' ? "#a3a3a3" : "#8899CC", fontSize: 13 }}>Detected State:</span>
+              <span style={{ fontSize: 13, color: "var(--text-muted)" }}>Detected State:</span>
               <span
                 className="emotion-dot"
                 style={{
@@ -141,8 +140,8 @@ function App() {
                       ? "#7BFF91"
                       : detectedEmotion === "crisis"
                       ? "#FF5050"
-                      : (mode === 'text' ? '#555' : "#8899CC"),
-                  boxShadow: (mode === 'text') ? 'none' : `0 0 10px ${
+                      : "#8899CC",
+                  boxShadow: `0 0 10px ${
                     detectedEmotion === "sadness"
                       ? "#FF6B9D"
                       : detectedEmotion === "anxiety"
@@ -159,7 +158,7 @@ function App() {
               ></span>
             </div>
             <div className="emotion-value">
-              <span style={mode === 'text' ? { color: '#ececec' } : {}}>
+              <span>
                 {detectedEmotion === "sadness"
                   ? "😢 Sadness"
                   : detectedEmotion === "anxiety"
@@ -190,7 +189,7 @@ function App() {
             {["Anxiety", "Sadness", "Stress", "Anger", "Lonely", "Happy"].map((mood) => (
               <button
                 key={mood}
-                className={`mood-chip ${mode === 'text' ? 'chatgpt-chip' : ''} ${userSelectedMood === mood ? "active" : ""}`}
+                className={`mood-chip ${userSelectedMood === mood ? "active" : ""}`}
                 onClick={() => setUserSelectedMood(mood === userSelectedMood ? "" : mood)}
               >
                 {mood}
@@ -201,44 +200,40 @@ function App() {
 
         <div className="sidebar-section">
           <h3 className="sidebar-title">Wellness Anchors</h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <button
               className={`tool-btn-gpt ${activeOverlay === "breathing" ? "active" : ""}`}
               onClick={() => triggerToolOverlay("breathing")}
             >
-              <span className="tool-icon-gpt">🌬️</span>
-              <span>4-7-8 Breathing</span>
+              <span><span className="tool-icon-gpt">🌬️</span>4-7-8 Breathing</span>
             </button>
             <button
               className={`tool-btn-gpt ${activeOverlay === "grounding" ? "active" : ""}`}
               onClick={() => triggerToolOverlay("grounding")}
             >
-              <span className="tool-icon-gpt">🧱</span>
-              <span>5-4-3-2-1 Grounding</span>
+              <span><span className="tool-icon-gpt">🧱</span>5-4-3-2-1 Grounding</span>
             </button>
             <button
               className={`tool-btn-gpt ${activeOverlay === "journal" ? "active" : ""}`}
               onClick={() => triggerToolOverlay("journal")}
             >
-              <span className="tool-icon-gpt">📓</span>
-              <span>Mood Journal</span>
+              <span><span className="tool-icon-gpt">📓</span>Mood Journal</span>
             </button>
             <button
               className={`tool-btn-gpt ${activeOverlay === "sleep" ? "active" : ""}`}
               onClick={() => triggerToolOverlay("sleep")}
             >
-              <span className="tool-icon-gpt">🌙</span>
-              <span>Sleep Support</span>
+              <span><span className="tool-icon-gpt">🌙</span>Sleep Support</span>
             </button>
           </div>
         </div>
       </aside>
 
       {/* Main Content Pane */}
-      <main className={`main ${mode === 'text' ? 'chatgpt-main' : ''}`}>
+      <main className="main">
         
         {/* Latency Indicator Overlay */}
-        <div className={`latency-indicator-overlay ${mode === 'text' ? 'chatgpt-latency' : ''}`}>
+        <div className="latency-indicator-overlay">
           <div className={`latency-dot ${currentLatency > 800 ? "warning" : ""}`}></div>
           <span>
             {currentLatency !== null ? `${currentLatency} ms` : "VOX active"}
